@@ -1,14 +1,16 @@
 from __future__ import annotations
 
 import tkinter as tk
+import webbrowser
 from tkinter import filedialog, messagebox, scrolledtext
+from pathlib import Path
 
 from llm_clients import provider_defaults, provider_labels, supported_provider_help
 from settings import AppSettings
 
 TEXT = {
-    "title": "\u5fae\u4fe1\u98ce\u683c\u56de\u590d\u52a9\u624b",
-    "waiting": "\u7b49\u5f85\u5fae\u4fe1\u804a\u5929\u7a97\u53e3",
+    "title": "聊小智",
+    "waiting": "等待聊天窗口",
     "starting": "\u542f\u52a8\u4e2d...",
     "settings": "\u8bbe\u7f6e",
     "context": "\u5f53\u524d\u804a\u5929\u4e0a\u4e0b\u6587",
@@ -18,13 +20,13 @@ TEXT = {
     "training_tip": "\u8bad\u7ec3\u6a21\u5f0f\uff1a\u6301\u7eed\u8bc6\u522b\u5f53\u524d\u804a\u5929\uff0c\u53ea\u5b66\u4e60\u4e0a\u4e0b\u6587\u548c\u4f60\u5b9e\u9645\u53d1\u51fa\u7684\u56de\u590d\uff0c\u7528\u6765\u589e\u52a0\u573a\u666f\u8bdd\u672f\u5e93\u3002\u4e0d\u4f1a\u81ea\u52a8\u53d1\u9001\u6d88\u606f\u3002",
     "auto": "\u81ea\u52a8  i",
     "managed": "\u5168\u6258\u7ba1  i",
-    "auto_tip": "\u81ea\u52a8\u8bc6\u522b\uff1a\u5f53\u4f60\u5207\u6362\u5fae\u4fe1\u804a\u5929\u65f6\uff0c\u7a0b\u5e8f\u4f1a\u81ea\u52a8\u622a\u56fe OCR \u5e76\u751f\u6210\u5019\u9009\u56de\u590d\u3002\u9002\u5408 OCR \u7a33\u5b9a\u540e\u518d\u5f00\u3002",
+    "auto_tip": "自动识别：当你切换微信、企业微信或 QQ 聊天时，程序会自动截图 OCR 并生成候选回复。适合 OCR 稳定后再开。",
     "managed_tip": "\u5168\u6258\u7ba1\uff1a\u81ea\u52a8\u8bc6\u522b\u5f53\u524d\u804a\u5929\uff0c\u751f\u62103\u6761\u5019\u9009\u540e\u5148\u5ba1\u6838\u4e0a\u4e0b\u6587\u548c\u8bed\u5883\uff0c\u518d\u53d1\u9001\u6700\u5408\u9002\u7684\u4e00\u6761\u3002\u5168\u6258\u7ba1\u53d1\u9001\u4e0d\u5199\u5165\u8bb0\u5fc6\uff0c\u5efa\u8bae OCR \u7a33\u5b9a\u540e\u518d\u5f00\u3002",
     "replies": "\u5019\u9009\u56de\u590d",
     "reply_source_empty": "来源：未生成",
     "regen": "\u91cd\u65b0\u751f\u6210\u56de\u590d",
     "copy": "\u590d\u5236\u56de\u590d",
-    "send": "\u53d1\u9001\u5230\u5fae\u4fe1",
+    "send": "发送到当前聊天",
     "send_short": "\u53d1",
     "edit_short": "\u6539",
     "manual_reply": "\u624b\u52a8\u8f93\u5165 / \u7f16\u8f91\u540e\u53d1\u9001",
@@ -34,18 +36,22 @@ TEXT = {
     "api_provider": "文本生成接口",
     "api_config": "文本接口配置",
     "api_key": "接口 API Key",
+    "vision_config": "\u56fe\u7247\u8bc6\u522b\u63a5\u53e3\u914d\u7f6e",
+    "vision_provider": "\u56fe\u7247\u8bc6\u522b\u5382\u5bb6",
+    "vision_key": "\u56fe\u7247\u8bc6\u522b API Key",
+    "supported_vision": "\u76ee\u524d\u652f\u6301\uff1aZhipu glm-4v-flash\u3002\u6587\u672c\u751f\u6210\u53ef\u4ee5\u7ee7\u7eed\u7528 DeepSeek\uff0c\u56fe\u7247\u3001\u5361\u7247\u3001\u53ef\u89c1\u5185\u5bb9\u7406\u89e3\u5355\u72ec\u8d70\u8fd9\u91cc\u7684\u89c6\u89c9\u6a21\u578b\u3002\u5982\u672a\u5355\u72ec\u586b Key\uff0c\u4e14\u6587\u672c\u63a5\u53e3\u4e5f\u9009 Zhipu\uff0c\u4f1a\u590d\u7528\u6587\u672c Key\u3002",
     "supported_api": supported_provider_help(),
     "reply_source_mode": "回复来源",
     "reply_source_tip": (
         "大模型：只用智谱/DeepSeek 等接口根据当前上下文生成。\n"
-        "训练数据：优先用你导入或发送后积累的长期记忆；没有相似数据时自动用大模型兜底。\n"
-        "大模型+训练数据：先检索相似历史样例，再交给大模型生成，默认推荐。"
+        "话术库：优先用你导入或发送后积累的长期记忆；没有相似数据时自动用大模型兜底。\n"
+        "大模型+话术库：先检索相似历史样例，再交给大模型生成，默认推荐。"
     ),
     "source_model": "大模型",
-    "source_memory": "训练数据",
-    "source_model_memory": "大模型+训练数据",
+    "source_memory": "话术库",
+    "source_model_memory": "大模型+话术库",
     "source_model_short": "模型",
-    "source_memory_short": "训练数据",
+    "source_memory_short": "话术库",
     "source_model_memory_short": "混合",
     "custom_headers": "自定义 Header JSON",
     "custom_body": "自定义 Body JSON",
@@ -54,9 +60,13 @@ TEXT = {
     "save": "\u4fdd\u5b58",
     "saved": "\u8bbe\u7f6e\u5df2\u4fdd\u5b58",
     "usage_title": "使用说明 / 训练聊天记录",
-    "import_training": "导入聊天记录训练包",
+    "import_training": "导入话术",
+    "analyze_sop": "话术流程分析",
     "import_done": "训练包导入完成",
     "import_failed": "训练包导入失败",
+    "phrasebook_manager": "管理话术",
+    "phrasebook_empty": "暂无话术库，请先导入聊天记录训练包。",
+    "phrasebook_saved": "话术已保存",
     "usage_body": (
         "基础使用：\n"
         "1. 先打开微信并点进一个具体聊天。\n"
@@ -94,8 +104,14 @@ TEXT["usage_body"] = (
     "6. 只有手动确认发送的候选/手动输入内容，才会写入长期记忆；全托管发送不会写入记忆。\n\n"
     "回复来源：\n"
     "1. 大模型：只根据当前聊天上下文调用你填写的模型接口生成。\n"
-    "2. 训练数据：优先从你导入或发送后积累的长期记忆中找相似回复；没有可用数据时会用大模型兜底。\n"
-    "3. 大模型+训练数据：先检索相似历史片段，再交给大模型理解当前语境生成。\n\n"
+    "2. 话术库：优先从你导入或发送后积累的长期记忆中找相似回复；没有可用数据时会用大模型兜底。\n"
+    "3. 大模型+话术库：先检索相似历史片段，再交给大模型理解当前语境生成。\n\n"
+    "本地语料库 / 检索说明：\n"
+    "1. 导入训练包后，程序会在本机生成长期记忆语料库，保存完整上下文、真实回复、来源和去重标识。\n"
+    "2. 当前版本的语料库保存在 memory.json，主要用于本地相似历史检索和大模型提示词参考。\n"
+    "3. 当前检索不是 ChromaDB 向量语义检索，而是本地文本相似度检索；它不会联网，也不需要额外模型。\n"
+    "4. 如果后续启用真正向量语义检索，需要额外生成 embedding 向量索引，例如本地向量库或 ChromaDB。\n"
+    "5. 语义向量模式适合大量训练语料；普通少量话术包用当前本地语料库即可工作。\n\n"
     "训练聊天记录：\n"
     "1. 推荐按 A/B 对话格式整理：\n"
     "   A: 对方说的话\n"
@@ -131,6 +147,21 @@ class ReplyAssistantUI:
         self.callbacks = callbacks
         self.root = tk.Tk()
         self.root.title(TEXT["title"])
+        assets_dir = Path(__file__).resolve().parent / "assets"
+        png_icon_path = assets_dir / "app_icon_clean.png"
+        ico_icon_path = assets_dir / "app_icon_clean.ico"
+        self._window_icon = None
+        if png_icon_path.exists():
+            try:
+                self._window_icon = tk.PhotoImage(file=str(png_icon_path))
+                self.root.iconphoto(True, self._window_icon)
+            except Exception:
+                self._window_icon = None
+        if ico_icon_path.exists():
+            try:
+                self.root.iconbitmap(str(ico_icon_path))
+            except Exception:
+                pass
         self.root.geometry("440x700+120+120")
         self.root.minsize(410, 560)
         self.root.attributes("-topmost", True)
@@ -149,6 +180,7 @@ class ReplyAssistantUI:
 
         self._build()
         self.root.bind("<Control-Return>", lambda _event: self._send_editor())
+        self.root.protocol("WM_DELETE_WINDOW", self._close_requested)
 
     def _build(self) -> None:
         outer = tk.Frame(self.root, bg=COLORS["page"], padx=11, pady=6)
@@ -713,6 +745,16 @@ class ReplyAssistantUI:
         self.root.clipboard_append(text)
         self.set_status(TEXT["copied"])
 
+    def _close_requested(self) -> None:
+        callback = self.callbacks.get("exit")
+        if callback:
+            callback()
+            return
+        self.close()
+
+    def close(self) -> None:
+        self.root.destroy()
+
     def show_settings_dialog(self) -> None:
         dialog = tk.Toplevel(self.root)
         dialog.title(TEXT["settings"])
@@ -737,6 +779,15 @@ class ReplyAssistantUI:
         model_var = tk.StringVar(value=self.settings.model)
         headers_var = tk.StringVar(value=self.settings.custom_headers)
         response_path_var = tk.StringVar(value=self.settings.custom_response_path)
+        vision_items = [("zhipu", "Zhipu / glm-4v-flash"), ("off", "关闭图片识别")]
+        vision_label_by_key = {key: label for key, label in vision_items}
+        vision_key_by_label = {label: key for key, label in vision_items}
+        vision_provider_var = tk.StringVar(
+            value=vision_label_by_key.get(self.settings.vision_provider, self.settings.vision_provider)
+        )
+        vision_api_var = tk.StringVar(value=self.settings.vision_api_key)
+        vision_base_var = tk.StringVar(value=self.settings.vision_base_url)
+        vision_model_var = tk.StringVar(value=self.settings.vision_model)
 
         api_detail_visible = tk.BooleanVar(value=False)
         api_detail_frame = tk.Frame(frame, bg=COLORS["page"])
@@ -909,6 +960,156 @@ class ReplyAssistantUI:
         body_editor.insert("1.0", self.settings.custom_body)
         body_editor.pack(fill="x", pady=(3, 10))
 
+        vision_detail_visible = tk.BooleanVar(value=False)
+        vision_detail_frame = tk.Frame(frame, bg=COLORS["page"])
+
+        def vision_summary() -> str:
+            provider = vision_provider_var.get() or "未选择"
+            model = vision_model_var.get().strip() or "未填模型"
+            key_state = "Key已填" if vision_api_var.get().strip() else "Key未填"
+            return f"{provider} / {model} / {key_state}"
+
+        def refresh_vision_summary() -> None:
+            vision_summary_var.set(vision_summary())
+            vision_arrow_var.set("▲" if vision_detail_visible.get() else "▼")
+
+        def toggle_vision_detail() -> None:
+            if vision_detail_visible.get():
+                vision_detail_frame.pack_forget()
+                vision_detail_visible.set(False)
+            else:
+                vision_detail_visible.set(True)
+                vision_detail_frame.pack(fill="x", pady=(0, 10), after=vision_toggle)
+            refresh_vision_summary()
+
+        vision_toggle = tk.Frame(
+            frame,
+            bg=COLORS["panel"],
+            highlightthickness=1,
+            highlightbackground=COLORS["line"],
+            cursor="hand2",
+        )
+        vision_toggle.pack(fill="x", pady=(0, 12), ipady=6)
+        vision_summary_var = tk.StringVar(value=vision_summary())
+        vision_arrow_var = tk.StringVar(value="▼")
+        tk.Label(
+            vision_toggle,
+            text=TEXT["vision_config"],
+            bg=COLORS["panel"],
+            fg=COLORS["text"],
+            font=("Microsoft YaHei UI", 10, "bold"),
+            cursor="hand2",
+        ).pack(side="left", padx=(14, 10), pady=8)
+        tk.Label(
+            vision_toggle,
+            textvariable=vision_summary_var,
+            bg=COLORS["panel"],
+            fg=COLORS["text"],
+            font=("Microsoft YaHei UI", 10),
+            cursor="hand2",
+        ).pack(side="left", fill="x", expand=True, pady=8)
+        tk.Label(
+            vision_toggle,
+            textvariable=vision_arrow_var,
+            bg=COLORS["panel"],
+            fg=COLORS["muted"],
+            font=("Microsoft YaHei UI", 10, "bold"),
+            width=3,
+            cursor="hand2",
+        ).pack(side="right", padx=(6, 12), pady=8)
+
+        def set_vision_toggle_bg(color: str) -> None:
+            vision_toggle.configure(bg=color)
+            for child in vision_toggle.winfo_children():
+                child.configure(bg=color)
+
+        for widget in [vision_toggle, *vision_toggle.winfo_children()]:
+            widget.bind("<Button-1>", lambda _event: toggle_vision_detail())
+            widget.bind("<Enter>", lambda _event: set_vision_toggle_bg(COLORS["bubble"]))
+            widget.bind("<Leave>", lambda _event: set_vision_toggle_bg(COLORS["panel"]))
+
+        tk.Label(
+            vision_detail_frame,
+            text=TEXT["vision_provider"],
+            bg=COLORS["page"],
+            fg=COLORS["muted"],
+            anchor="w",
+        ).pack(fill="x")
+        vision_provider_menu = tk.OptionMenu(
+            vision_detail_frame,
+            vision_provider_var,
+            *[label for _key, label in vision_items],
+        )
+        vision_provider_menu.configure(
+            bg=COLORS["panel"],
+            fg=COLORS["text"],
+            activebackground=COLORS["bubble"],
+            relief="flat",
+            borderwidth=0,
+            font=("Microsoft YaHei UI", 10),
+            highlightthickness=0,
+        )
+        vision_provider_menu.pack(fill="x", ipady=3, pady=(3, 6))
+        tk.Label(
+            vision_detail_frame,
+            text=TEXT["supported_vision"],
+            bg=COLORS["page"],
+            fg=COLORS["muted"],
+            justify="left",
+            wraplength=560,
+            anchor="w",
+        ).pack(fill="x", pady=(0, 10))
+
+        def apply_vision_defaults(*_args) -> None:
+            key = vision_key_by_label.get(vision_provider_var.get(), self.settings.vision_provider)
+            if key == "zhipu":
+                vision_base_var.set(vision_base_var.get().strip() or "https://open.bigmodel.cn/api/paas/v4")
+                vision_model_var.set(vision_model_var.get().strip() or "glm-4v-flash")
+            refresh_vision_summary()
+
+        vision_provider_var.trace_add("write", apply_vision_defaults)
+        vision_api_var.trace_add("write", lambda *_args: refresh_vision_summary())
+        vision_model_var.trace_add("write", lambda *_args: refresh_vision_summary())
+
+        tk.Label(vision_detail_frame, text=TEXT["vision_key"], bg=COLORS["page"], fg=COLORS["muted"], anchor="w").pack(fill="x")
+        vision_key_row = tk.Frame(vision_detail_frame, bg=COLORS["page"])
+        vision_key_row.pack(fill="x", pady=(3, 10))
+        vision_api_entry = tk.Entry(
+            vision_key_row,
+            textvariable=vision_api_var,
+            show="*",
+            relief="flat",
+            bg=COLORS["panel"],
+            fg=COLORS["text"],
+            font=("Microsoft YaHei UI", 10),
+        )
+        vision_api_entry.pack(side="left", fill="x", expand=True, ipady=7)
+
+        vision_key_visible = tk.BooleanVar(value=False)
+
+        def toggle_vision_key_visible() -> None:
+            visible = not vision_key_visible.get()
+            vision_key_visible.set(visible)
+            vision_api_entry.configure(show="" if visible else "*")
+            vision_key_button.configure(text="隐藏" if visible else "显示")
+
+        vision_key_button = self._ghost_button(vision_key_row, "显示", toggle_vision_key_visible, width=6)
+        vision_key_button.pack(side="right", padx=(8, 0))
+
+        for label, var in [
+            ("Base URL", vision_base_var),
+            (TEXT["model"], vision_model_var),
+        ]:
+            tk.Label(vision_detail_frame, text=label, bg=COLORS["page"], fg=COLORS["muted"], anchor="w").pack(fill="x")
+            tk.Entry(
+                vision_detail_frame,
+                textvariable=var,
+                relief="flat",
+                bg=COLORS["panel"],
+                fg=COLORS["text"],
+                font=("Microsoft YaHei UI", 10),
+            ).pack(fill="x", ipady=7, pady=(3, 10))
+
         usage_visible = tk.BooleanVar(value=False)
         usage_frame = tk.Frame(frame, bg=COLORS["page"])
 
@@ -962,11 +1163,93 @@ class ReplyAssistantUI:
             self.set_status(result)
             messagebox.showinfo(TEXT["import_done"], result, parent=dialog)
 
+        def open_phrasebook_manager() -> None:
+            self._open_phrasebook_manager(dialog)
+
+        def choose_and_analyze_sop_training(parent_window: tk.Toplevel | None = None, body_widget: scrolledtext.ScrolledText | None = None) -> None:
+            source_path = filedialog.askopenfilename(
+                parent=parent_window or dialog,
+                title=TEXT["analyze_sop"],
+                filetypes=[
+                    ("All files", "*.*"),
+                    ("聊天记录文件", "*.zip *.txt *.md *.csv *.tsv *.json *.docx *.xlsx *.xls *.html *.htm"),
+                    ("Zip files", "*.zip"),
+                    ("Office files", "*.docx *.xlsx *.xls"),
+                    ("Text files", "*.txt *.md *.csv *.tsv *.json *.html *.htm"),
+                ],
+            )
+            if not source_path:
+                return
+            try:
+                self.settings.api_provider = provider_key_by_label.get(provider_var.get(), self.settings.api_provider)
+                self.settings.api_key = api_var.get().strip()
+                self.settings.base_url = base_var.get().strip()
+                self.settings.model = model_var.get().strip() or self.settings.model
+                self.settings.custom_headers = headers_var.get().strip()
+                self.settings.custom_body = body_editor.get("1.0", "end").strip()
+                self.settings.custom_response_path = response_path_var.get().strip()
+                self.settings.save()
+                result = self.callbacks["analyze_sop_training"](source_path)
+            except Exception as exc:
+                messagebox.showerror(TEXT["import_failed"], str(exc), parent=parent_window or dialog)
+                return
+            self.set_status(result.splitlines()[0] if result else TEXT["phrasebook_saved"])
+            if self._open_sop_html_report(parent_window or dialog):
+                if body_widget is not None:
+                    body_widget.configure(state="normal")
+                    body_widget.delete("1.0", "end")
+                    body_widget.insert("1.0", "已生成话术流程分析 HTML 报告，并在浏览器中打开。")
+                    body_widget.configure(state="disabled")
+                return
+            if body_widget is not None:
+                body_widget.configure(state="normal")
+                body_widget.delete("1.0", "end")
+                body_widget.insert("1.0", result or "暂无 SOP 分析结果。")
+                body_widget.configure(state="disabled")
+            else:
+                self._show_sop_document_dialog(dialog, result, analyze_current_sop_library, choose_and_analyze_sop_training)
+
+        def analyze_current_sop_library(parent_window: tk.Toplevel | None = None, body_widget: scrolledtext.ScrolledText | None = None) -> None:
+            try:
+                result = self.callbacks["analyze_current_sop_library"]()
+            except Exception as exc:
+                messagebox.showerror(TEXT["import_failed"], str(exc), parent=parent_window or dialog)
+                return
+            self.set_status(result.splitlines()[0] if result else TEXT["phrasebook_saved"])
+            if self._open_sop_html_report(parent_window or dialog):
+                if body_widget is not None:
+                    body_widget.configure(state="normal")
+                    body_widget.delete("1.0", "end")
+                    body_widget.insert("1.0", "已生成话术流程分析 HTML 报告，并在浏览器中打开。")
+                    body_widget.configure(state="disabled")
+                return
+            if body_widget is not None:
+                body_widget.configure(state="normal")
+                body_widget.delete("1.0", "end")
+                body_widget.insert("1.0", result or "暂无 SOP 分析结果。")
+                body_widget.configure(state="disabled")
+            else:
+                self._show_sop_document_dialog(dialog, result, analyze_current_sop_library, choose_and_analyze_sop_training)
+
+        def open_sop_document() -> None:
+            if self._open_sop_html_report(dialog):
+                return
+            getter = self.callbacks.get("get_sop_document")
+            document = getter() if getter else "当前版本缺少 SOP 文档接口。"
+            self._show_sop_document_dialog(dialog, document, analyze_current_sop_library, choose_and_analyze_sop_training)
+
         def save() -> None:
             self.settings.api_provider = provider_key_by_label.get(provider_var.get(), self.settings.api_provider)
             self.settings.api_key = api_var.get().strip()
             self.settings.base_url = base_var.get().strip()
             self.settings.model = model_var.get().strip() or self.settings.model
+            self.settings.vision_provider = vision_key_by_label.get(
+                vision_provider_var.get(),
+                self.settings.vision_provider,
+            )
+            self.settings.vision_api_key = vision_api_var.get().strip()
+            self.settings.vision_base_url = vision_base_var.get().strip()
+            self.settings.vision_model = vision_model_var.get().strip() or self.settings.vision_model
             self.settings.custom_headers = headers_var.get().strip()
             self.settings.custom_body = body_editor.get("1.0", "end").strip()
             self.settings.custom_response_path = response_path_var.get().strip()
@@ -974,8 +1257,363 @@ class ReplyAssistantUI:
             self.set_status(TEXT["saved"])
             dialog.destroy()
 
-        self._ghost_button(button_row, TEXT["import_training"], import_training_zip).pack(side="left")
+        self._ghost_button(button_row, TEXT["phrasebook_manager"], open_phrasebook_manager).pack(side="left", padx=(8, 0))
         self._primary_button(button_row, TEXT["save"], save, width=8).pack(side="right")
+
+    def _show_sop_document_dialog(self, parent: tk.Toplevel, document: str, analyze_current_callback=None, import_analyze_callback=None) -> None:
+        dialog = tk.Toplevel(parent)
+        dialog.title(TEXT["analyze_sop"])
+        dialog.geometry("760x620")
+        dialog.minsize(620, 460)
+        dialog.configure(bg=COLORS["page"])
+        dialog.attributes("-topmost", True)
+        dialog.transient(parent)
+
+        header = tk.Frame(dialog, bg=COLORS["page"], padx=16, pady=12)
+        header.pack(fill="x")
+        tk.Label(
+            header,
+            text="SOP 分析文档",
+            bg=COLORS["page"],
+            fg=COLORS["text"],
+            font=("Microsoft YaHei UI", 13, "bold"),
+        ).pack(side="left")
+        if import_analyze_callback:
+            self._ghost_button(
+                header,
+                "导入记录重新分析",
+                lambda: import_analyze_callback(dialog, body),
+                width=16,
+            ).pack(side="right", padx=(8, 0))
+        if analyze_current_callback:
+            self._ghost_button(
+                header,
+                "分析当前话术库",
+                lambda: analyze_current_callback(dialog, body),
+                width=16,
+            ).pack(side="right", padx=(8, 0))
+        self._ghost_button(header, "关闭", dialog.destroy, width=8).pack(side="right")
+
+        body = scrolledtext.ScrolledText(
+            dialog,
+            wrap="word",
+            relief="flat",
+            borderwidth=0,
+            bg=COLORS["panel"],
+            fg=COLORS["text"],
+            font=("Microsoft YaHei UI", 10),
+            padx=14,
+            pady=12,
+        )
+        body.insert("1.0", document or "暂无 SOP 分析结果。")
+        body.configure(state="disabled")
+        body.pack(fill="both", expand=True, padx=16, pady=(0, 16))
+
+    def _open_sop_html_report(self, parent: tk.Toplevel | None = None) -> bool:
+        getter = self.callbacks.get("get_sop_html_report")
+        if not getter:
+            return False
+        try:
+            report_path = getter()
+            if not report_path:
+                return False
+            path = Path(report_path).resolve()
+            if not path.exists():
+                return False
+            webbrowser.open(path.as_uri())
+            return True
+        except Exception as exc:
+            messagebox.showerror(TEXT["import_failed"], f"打开话术流程 HTML 报告失败：{exc}", parent=parent)
+            return False
+
+    def _open_phrasebook_manager(self, parent: tk.Toplevel) -> None:
+        getter = self.callbacks.get("get_phrasebook_libraries")
+        example_getter = self.callbacks.get("get_phrasebook_examples")
+        saver = self.callbacks.get("save_phrasebook_example")
+        if not getter or not example_getter or not saver:
+            messagebox.showerror(TEXT["settings"], "当前版本缺少话术库管理接口。", parent=parent)
+            return
+
+        dialog = tk.Toplevel(parent)
+        dialog.title(TEXT["phrasebook_manager"])
+        dialog.geometry("980x640")
+        dialog.minsize(860, 560)
+        dialog.configure(bg=COLORS["page"])
+        dialog.attributes("-topmost", True)
+        dialog.transient(parent)
+
+        libraries: list[dict[str, object]] = []
+        examples: list[dict[str, object]] = []
+        current_hash = tk.StringVar(value="")
+        library_var = tk.StringVar(value="")
+        query_var = tk.StringVar(value="")
+        summary_var = tk.StringVar(value="")
+
+        top = tk.Frame(dialog, bg=COLORS["page"], padx=14, pady=12)
+        top.pack(fill="x")
+        toolbar = tk.Frame(dialog, bg=COLORS["page"], padx=14)
+        toolbar.pack(fill="x", pady=(0, 8))
+
+        def import_training_from_manager() -> None:
+            zip_path = filedialog.askopenfilename(
+                parent=dialog,
+                title=TEXT["import_training"],
+                filetypes=[
+                    ("All files", "*.*"),
+                    ("训练文件", "*.zip *.txt *.md *.csv *.tsv *.json *.docx *.xlsx *.xls *.html *.htm"),
+                    ("Zip files", "*.zip"),
+                    ("Office files", "*.docx *.xlsx *.xls"),
+                    ("Text files", "*.txt *.md *.csv *.tsv *.json *.html *.htm"),
+                ],
+            )
+            if not zip_path:
+                return
+            try:
+                result = self.callbacks["import_training_zip"](zip_path)
+            except Exception as exc:
+                messagebox.showerror(TEXT["import_failed"], str(exc), parent=dialog)
+                return
+            self.set_status(result)
+            messagebox.showinfo(TEXT["import_done"], result, parent=dialog)
+            refresh_libraries()
+
+        def show_sop_document_from_manager() -> None:
+            if self._open_sop_html_report(dialog):
+                return
+            getter = self.callbacks.get("get_sop_document")
+            document = getter() if getter else "当前版本缺少 SOP 文档接口。"
+            self._show_sop_document_dialog(dialog, document, analyze_current_sop_library, choose_and_analyze_sop_training)
+
+        def analyze_current_sop_library(parent_window: tk.Toplevel | None = None, body_widget: scrolledtext.ScrolledText | None = None) -> None:
+            try:
+                result = self.callbacks["analyze_current_sop_library"]()
+            except Exception as exc:
+                messagebox.showerror(TEXT["import_failed"], str(exc), parent=parent_window or dialog)
+                return
+            self.set_status(result.splitlines()[0] if result else TEXT["phrasebook_saved"])
+            if self._open_sop_html_report(parent_window or dialog):
+                if body_widget is not None:
+                    body_widget.configure(state="normal")
+                    body_widget.delete("1.0", "end")
+                    body_widget.insert("1.0", "已生成话术流程分析 HTML 报告，并在浏览器中打开。")
+                    body_widget.configure(state="disabled")
+                return
+            if body_widget is not None:
+                body_widget.configure(state="normal")
+                body_widget.delete("1.0", "end")
+                body_widget.insert("1.0", result or "暂无 SOP 分析结果。")
+                body_widget.configure(state="disabled")
+            else:
+                self._show_sop_document_dialog(dialog, result, analyze_current_sop_library, choose_and_analyze_sop_training)
+
+        def choose_and_analyze_sop_training(parent_window: tk.Toplevel | None = None, body_widget: scrolledtext.ScrolledText | None = None) -> None:
+            source_path = filedialog.askopenfilename(
+                parent=parent_window or dialog,
+                title=TEXT["analyze_sop"],
+                filetypes=[
+                    ("All files", "*.*"),
+                    ("聊天记录文件", "*.zip *.txt *.md *.csv *.tsv *.json *.docx *.xlsx *.xls *.html *.htm"),
+                    ("Zip files", "*.zip"),
+                    ("Office files", "*.docx *.xlsx *.xls"),
+                    ("Text files", "*.txt *.md *.csv *.tsv *.json *.html *.htm"),
+                ],
+            )
+            if not source_path:
+                return
+            try:
+                result = self.callbacks["analyze_sop_training"](source_path)
+            except Exception as exc:
+                messagebox.showerror(TEXT["import_failed"], str(exc), parent=parent_window or dialog)
+                return
+            self.set_status(result.splitlines()[0] if result else TEXT["phrasebook_saved"])
+            if self._open_sop_html_report(parent_window or dialog):
+                if body_widget is not None:
+                    body_widget.configure(state="normal")
+                    body_widget.delete("1.0", "end")
+                    body_widget.insert("1.0", "已生成话术流程分析 HTML 报告，并在浏览器中打开。")
+                    body_widget.configure(state="disabled")
+                return
+            if body_widget is not None:
+                body_widget.configure(state="normal")
+                body_widget.delete("1.0", "end")
+                body_widget.insert("1.0", result or "暂无 SOP 分析结果。")
+                body_widget.configure(state="disabled")
+            else:
+                self._show_sop_document_dialog(dialog, result, analyze_current_sop_library, choose_and_analyze_sop_training)
+
+        self._ghost_button(toolbar, TEXT["import_training"], import_training_from_manager, width=12).pack(side="left")
+        flow_button = tk.Menubutton(
+            toolbar,
+            text="话术流程  ▾",
+            bg=COLORS["panel"],
+            fg=COLORS["text"],
+            relief="flat",
+            activebackground=COLORS["green_soft"],
+            font=("Microsoft YaHei UI", 9),
+            padx=12,
+            pady=7,
+        )
+        flow_menu = tk.Menu(flow_button, tearoff=False)
+        flow_menu.add_command(label="生成流程分析", command=lambda: analyze_current_sop_library())
+        flow_menu.add_command(label="查看流程报告", command=show_sop_document_from_manager)
+        flow_menu.add_separator()
+        flow_menu.add_command(label="导出 Word（待接入）", state="disabled")
+        flow_menu.add_command(label="导出 Excel（待接入）", state="disabled")
+        flow_menu.add_command(label="导出 JSON（待接入）", state="disabled")
+        flow_button.configure(menu=flow_menu)
+        flow_button.pack(side="left", padx=(8, 0))
+
+        tk.Label(top, text="话术库", bg=COLORS["page"], fg=COLORS["muted"]).pack(side="left")
+        library_menu = tk.OptionMenu(top, library_var, "")
+        library_menu.configure(
+            bg="white",
+            fg=COLORS["text"],
+            relief="flat",
+            highlightthickness=0,
+            activebackground=COLORS["green_soft"],
+            width=18,
+        )
+        library_menu.pack(side="left", padx=(8, 16))
+        tk.Label(top, text="测试客户说法", bg=COLORS["page"], fg=COLORS["muted"]).pack(side="left")
+        query_entry = tk.Entry(top, textvariable=query_var, relief="flat", bg="white", fg=COLORS["text"])
+        query_entry.pack(side="left", fill="x", expand=True, padx=(8, 8), ipady=7)
+
+        body = tk.Frame(dialog, bg=COLORS["page"], padx=14, pady=4)
+        body.pack(fill="both", expand=True)
+        left = tk.Frame(body, bg=COLORS["panel"], highlightbackground=COLORS["line"], highlightthickness=1)
+        left.pack(side="left", fill="both", expand=False, ipadx=0, ipady=0)
+        right = tk.Frame(body, bg=COLORS["page"])
+        right.pack(side="left", fill="both", expand=True, padx=(12, 0))
+
+        tk.Label(left, text="命中结果 / 规则列表", bg=COLORS["panel"], fg=COLORS["text"], anchor="w").pack(fill="x", padx=10, pady=(10, 6))
+        list_frame = tk.Frame(left, bg=COLORS["panel"])
+        list_frame.pack(fill="both", expand=True, padx=10, pady=(0, 10))
+        item_list = tk.Listbox(
+            list_frame,
+            width=36,
+            relief="flat",
+            bg="white",
+            fg=COLORS["text"],
+            selectbackground=COLORS["green"],
+            selectforeground="white",
+            activestyle="none",
+            exportselection=False,
+        )
+        item_list.pack(side="left", fill="both", expand=True)
+        list_scroll = tk.Scrollbar(list_frame, orient="vertical", command=item_list.yview)
+        list_scroll.pack(side="right", fill="y")
+        item_list.configure(yscrollcommand=list_scroll.set)
+
+        summary = tk.Label(right, textvariable=summary_var, bg=COLORS["page"], fg=COLORS["muted"], anchor="w", justify="left")
+        summary.pack(fill="x", pady=(0, 8))
+        tk.Label(right, text="匹配上下文 / 客户说法", bg=COLORS["page"], fg=COLORS["text"], anchor="w").pack(fill="x")
+        cue_editor = scrolledtext.ScrolledText(right, height=9, relief="flat", bg="white", fg=COLORS["text"], wrap="word")
+        cue_editor.pack(fill="both", expand=True, pady=(6, 12))
+        tk.Label(right, text="推荐回复", bg=COLORS["page"], fg=COLORS["text"], anchor="w").pack(fill="x")
+        reply_editor = scrolledtext.ScrolledText(right, height=7, relief="flat", bg="white", fg=COLORS["text"], wrap="word")
+        reply_editor.pack(fill="both", expand=True, pady=(6, 10))
+
+        bottom = tk.Frame(dialog, bg=COLORS["page"], padx=14, pady=12)
+        bottom.pack(fill="x")
+
+        def selected_library_key() -> str:
+            label = library_var.get()
+            for library in libraries:
+                if str(library.get("label", "")) == label:
+                    return str(library.get("key", ""))
+            return ""
+
+        def display_text(item: dict[str, object]) -> str:
+            score = int(item.get("score", 0) or 0)
+            reply = str(item.get("reply", "")).replace("\n", " ")
+            prefix = f"{score}% " if score else ""
+            return (prefix + reply)[:42]
+
+        def clear_editor(message: str = "") -> None:
+            current_hash.set("")
+            cue_editor.delete("1.0", "end")
+            reply_editor.delete("1.0", "end")
+            summary_var.set(message)
+
+        def populate_item(index: int) -> None:
+            if index < 0 or index >= len(examples):
+                clear_editor()
+                return
+            item = examples[index]
+            current_hash.set(str(item.get("conversation_hash", "")))
+            cue_editor.delete("1.0", "end")
+            cue_editor.insert("1.0", str(item.get("cue", "")))
+            reply_editor.delete("1.0", "end")
+            reply_editor.insert("1.0", str(item.get("reply", "")))
+            reasons = "、".join(str(reason) for reason in item.get("reasons", []) or [])
+            score = int(item.get("score", 0) or 0)
+            source = str(item.get("library_name") or item.get("source") or "")
+            summary_var.set(f"来源：{source}    命中：{score}%    原因：{reasons or '最近记录'}")
+
+        def refresh_examples() -> None:
+            nonlocal examples
+            try:
+                examples = list(example_getter(selected_library_key(), query_var.get()))
+            except Exception as exc:
+                messagebox.showerror(TEXT["phrasebook_manager"], str(exc), parent=dialog)
+                return
+            item_list.delete(0, "end")
+            for item in examples:
+                item_list.insert("end", display_text(item))
+            if examples:
+                item_list.selection_set(0)
+                item_list.activate(0)
+                populate_item(0)
+            else:
+                clear_editor("当前话术库没有可显示的话术。")
+
+        def refresh_libraries() -> None:
+            nonlocal libraries
+            try:
+                libraries = list(getter())
+            except Exception as exc:
+                messagebox.showerror(TEXT["phrasebook_manager"], str(exc), parent=dialog)
+                return
+            menu = library_menu["menu"]
+            menu.delete(0, "end")
+            if not libraries:
+                library_var.set(TEXT["phrasebook_empty"])
+                clear_editor(TEXT["phrasebook_empty"])
+                return
+            for library in libraries:
+                label = f"{library.get('name', library.get('key', '话术库'))} ({library.get('count', 0)})"
+                library["label"] = label
+                menu.add_command(label=label, command=lambda value=label: (library_var.set(value), refresh_examples()))
+            library_var.set(str(libraries[0].get("label", "")))
+            refresh_examples()
+
+        def on_select(_event: object = None) -> None:
+            selection = item_list.curselection()
+            if selection:
+                populate_item(int(selection[0]))
+
+        def save_current() -> None:
+            target = current_hash.get()
+            cue = cue_editor.get("1.0", "end").strip()
+            reply = reply_editor.get("1.0", "end").strip()
+            if not target or not reply:
+                messagebox.showwarning(TEXT["empty_title"], "请选择一条话术并填写回复。", parent=dialog)
+                return
+            try:
+                result = saver(target, cue, reply)
+            except Exception as exc:
+                messagebox.showerror(TEXT["phrasebook_manager"], str(exc), parent=dialog)
+                return
+            self.set_status(str(result))
+            messagebox.showinfo(TEXT["phrasebook_saved"], str(result), parent=dialog)
+            refresh_libraries()
+
+        item_list.bind("<<ListboxSelect>>", on_select)
+        query_entry.bind("<Return>", lambda _event: refresh_examples())
+        self._ghost_button(top, "测试命中", refresh_examples, width=10).pack(side="left")
+        self._ghost_button(bottom, "刷新", refresh_libraries, width=10).pack(side="left")
+        self._primary_button(bottom, "保存当前话术", save_current, width=14).pack(side="right")
+        refresh_libraries()
 
     def mainloop(self) -> None:
         self.root.mainloop()

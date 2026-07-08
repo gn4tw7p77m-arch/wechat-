@@ -34,6 +34,9 @@ class AppSettings:
     api_key: str = ""
     base_url: str = "https://open.bigmodel.cn/api/paas/v4"
     model: str = "glm-4-flash-250414"
+    vision_provider: str = "zhipu"
+    vision_api_key: str = ""
+    vision_base_url: str = "https://open.bigmodel.cn/api/paas/v4"
     vision_model: str = "glm-4v-flash"
     custom_headers: str = '{"Authorization":"Bearer {api_key}","Content-Type":"application/json"}'
     custom_body: str = '{"model":"{model}","messages":{messages_json}}'
@@ -60,6 +63,9 @@ class AppSettings:
         self.api_key = str(data.get("api_key", self.api_key))
         self.base_url = str(data.get("base_url", self.base_url))
         self.model = str(data.get("model", self.model))
+        self.vision_provider = str(data.get("vision_provider", self.vision_provider))
+        self.vision_api_key = str(data.get("vision_api_key", self.vision_api_key))
+        self.vision_base_url = str(data.get("vision_base_url", self.vision_base_url))
         self.vision_model = str(data.get("vision_model", self.vision_model))
         if self.api_provider == "zhipu" and self.model in {"glm-4.7-flash", "glm-4-flash"}:
             self.model = "glm-4-flash-250414"

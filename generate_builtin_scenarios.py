@@ -15,7 +15,7 @@ TARGET_COUNT = 1000
 BATCH_SIZE = 10
 
 
-SYSTEM_PROMPT = """你是微信私域客服对话训练数据生成器。
+SYSTEM_PROMPT = """你是微信私域客服对话话术库生成器。
 生成的数据用于本地规则库，不是真实客户隐私。
 只输出 JSON，不要解释。顶层格式为：
 {"scenarios": [ ... ]}

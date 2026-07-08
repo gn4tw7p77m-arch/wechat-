@@ -1,8 +1,0 @@
-requests>=2.32.0
-pyautogui>=0.9.54
-pyperclip>=1.9.0
-pywin32>=306
-Pillow>=10.0.0
-rapidocr-onnxruntime>=1.2.3
-onnxruntime>=1.17.0
-xlrd>=2.0.1

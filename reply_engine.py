@@ -95,7 +95,7 @@ class ReplyEngine:
         if self.settings.reply_source_mode == "memory":
             memory_replies = self._memory_replies(conversation_text)
             if memory_replies:
-                self.last_source = "训练数据"
+                self.last_source = "话术库"
                 return memory_replies
 
         if self.settings.api_key and requests is not None:
@@ -226,7 +226,7 @@ class ReplyEngine:
         )
         memory_block = "" if self.settings.reply_source_mode == "model" else self.memory.prompt_block(conversation_text)
         memory_rule = (
-            "7. 不使用历史训练数据，只根据当前上下文自然生成。"
+            "7. 不使用历史话术库，只根据当前上下文自然生成。"
             if self.settings.reply_source_mode == "model"
             else "7. 优先参考相似历史聊天片段与真实回复的接话方式，但不要照抄。"
         )
@@ -374,6 +374,8 @@ def _parse_messages(conversation_text: str) -> list[tuple[str, str]]:
     for raw in (conversation_text or "").splitlines():
         line = raw.strip()
         if not line:
+            continue
+        if line.startswith("[可见内容理解]") or line.startswith("[鍙鍐呭鐞嗚В]"):
             continue
         match = re.match(r"^\[(对方|我|瀵规柟|鎴[^\]]*)\]\s*(.*)$", line)
         if match:
@@ -603,3 +605,169 @@ def _is_same_or_contained_reply(reply: str, old_text: str) -> bool:
     if left in right or right in left:
         return True
     return _similar(left, right) > 0.82
+
+
+_ORIGINAL_QUALITY_FILTER = ReplyEngine._quality_filter
+
+
+def _readable_build_prompt(
+    self: ReplyEngine,
+    conversation_text: str,
+    partner: str = "",
+    target_turn: list[str] | None = None,
+) -> str:
+    target_messages = [message.strip() for message in (target_turn or []) if message and message.strip()]
+    if not target_messages:
+        target_messages = _infer_unreplied_other_messages(conversation_text)
+    latest_target = target_messages[-1] if target_messages else last_meaningful_other_message(conversation_text)
+    target_text = "\n".join(target_messages).strip()
+    complex_requirement = _is_complex_requirement(target_text or conversation_text)
+    length_rule = (
+        "复杂需求、方案咨询允许每条 45-70 字；普通闲聊尽量 30 字内。"
+        if complex_requirement
+        else "每条尽量不超过 30 个中文字符，像微信里随手发的话。"
+    )
+    source_rule = (
+        "回复来源：大模型。你必须自己理解整句和上下文，不要按关键词套模板，不要参考本地话术库。"
+        if self.settings.reply_source_mode == "model"
+        else "回复来源：大模型 + 话术库。话术库只提供历史表达参考，当前回复必须重新理解上下文。"
+    )
+    memory_block = "" if self.settings.reply_source_mode == "model" else self.memory.prompt_block(conversation_text)
+    memory_rule = (
+        "7. 不使用历史话术库，只根据当前上下文自然生成。"
+        if self.settings.reply_source_mode == "model"
+        else "7. 优先参考相似历史聊天片段与真实回复的接话方式，但不要照抄。"
+    )
+    visible_rule = (
+        "10. 如果上下文包含[可见内容理解]，它是图片/卡片/链接预览的可见内容说明；"
+        "必须结合图片/卡片内容和最后一句文字来回复，可以使用其中的可见信息；"
+        "不要只按文字或只按图片泛泛回复。"
+        if "[可见内容理解]" in conversation_text
+        else ""
+    )
+    image_detail_rule = (
+        "5. 已有[可见内容理解]时，可以引用其中的可见信息；不在可见内容里的细节不要编造。"
+        if "[可见内容理解]" in conversation_text
+        else "5. 不要假装看过链接或图片细节；看不清就让对方补充或说我确认下。"
+    )
+    return f"""当前聊天对象：{partner or "当前聊天联系人"}
+
+最近聊天记录，越下面越新：
+{conversation_text.strip() or "（没有识别到聊天内容）"}
+
+当前需要回复的未回复轮次：
+{target_text or latest_target or "（使用最后一轮未回复对方消息）"}
+
+本轮最后一句（最高优先级）：
+{latest_target or "（无）"}
+
+{memory_block}
+
+回复要求：
+1. 整段上下文只作参考，对方发的内容优先级更高，对方最后一句优先级最高。
+2. 如果对方有多个未回复问题，每个未回复的问题都要照顾到，并合并成一条自然回复。
+3. 如果前面的问题我已经回复过，只参考背景，只回复最后一句。
+4. 不能编造，不知道就说需要确认；不能自己编数字、金额、订单量、比例、时间或效果数据。
+{image_detail_rule}
+6. 不要输出“理解了 / 帮你看看 / 怎么弄？”这类敷衍句。
+{memory_rule}
+8. {length_rule}
+9. {source_rule}
+{visible_rule}
+
+请输出 3 条候选，只要候选本身：
+1. xxx
+2. xxx
+3. xxx"""
+
+
+def _readable_generate_with_current_model(
+    self: ReplyEngine,
+    conversation_text: str,
+    partner: str,
+    target_turn: list[str] | None,
+) -> tuple[list[str], int]:
+    collected: list[str] = []
+    call_count = 0
+    prompt = self._build_prompt(conversation_text, partner, target_turn=target_turn)
+    base_messages = [
+        {
+            "role": "system",
+            "content": (
+                "你是微信回复建议器。只输出 3 条候选回复，每条一行并用 1/2/3 编号。"
+                "必须优先回答当前未回复轮次和最后一句，不能复述对方原句，不能编造事实、数字或效果数据。"
+            ),
+        },
+        {"role": "user", "content": prompt},
+    ]
+
+    for attempt in range(3):
+        messages = base_messages if attempt == 0 else _refill_messages(base_messages, collected, 3 - len(collected))
+        content = self._request_model_content(messages)
+        call_count += 1
+        if not (content or "").strip():
+            self.last_error = (
+                f"{provider_source_label(self.settings)} 返回里没有识别到文本，"
+                "请检查接口、模型或自定义返回文本路径"
+            )
+            return [], call_count
+        raw = parse_numbered_replies(content)
+        raw = _drop_parrot_replies(raw, last_meaningful_other_message("\n".join(target_turn or []) or conversation_text))
+        raw = self._quality_filter(raw, "\n".join(target_turn or []) or conversation_text)
+        raw = _filter_context_echo_replies(raw, conversation_text)
+        collected = _merge_unique_replies(collected, raw)
+        normalized = _normalize_api_replies(collected)
+        if len(normalized) >= 3:
+            return normalized[:3], call_count
+
+    normalized = _normalize_api_replies(collected)
+    if normalized:
+        return normalized[:3], call_count
+    self.last_error = (
+        f"{provider_source_label(self.settings)} 返回内容未通过质量过滤，"
+        "可能是模型输出太敷衍、编造数据，或没有按编号返回候选"
+    )
+    self.last_source = provider_source_label(self.settings)
+    return [], call_count
+
+
+def _quality_filter_with_numeric_guard(self: ReplyEngine, replies: list[str], context: str) -> list[str]:
+    filtered = _ORIGINAL_QUALITY_FILTER(self, replies, context)
+    return [reply for reply in filtered if not _reply_invents_numeric_data(reply, context)]
+
+
+def _reply_invents_numeric_data(reply: str, context: str) -> bool:
+    if not _asks_for_numeric_or_effect_data(context):
+        return False
+    context_numbers = set(re.findall(r"\d+(?:\.\d+)?%?", context or ""))
+    reply_numbers = set(re.findall(r"\d+(?:\.\d+)?%?", reply or ""))
+    if reply_numbers - context_numbers:
+        return True
+    chinese_number_markers = ["几十", "几百", "几千", "上万", "几万", "十几", "百分之", "一半", "翻倍"]
+    return any(marker in reply and marker not in context for marker in chinese_number_markers)
+
+
+def _asks_for_numeric_or_effect_data(context: str) -> bool:
+    text = context or ""
+    question_words = ["多少", "几个", "几单", "多大", "多高", "数据", "订单", "转化", "比例", "金额", "效果", "销量", "能带来"]
+    return any(word in text for word in question_words)
+
+
+def _refill_messages(messages: list[dict[str, str]], collected: list[str], needed: int) -> list[dict[str, str]]:
+    cloned = [dict(item) for item in messages]
+    cloned.append(
+        {
+            "role": "user",
+            "content": (
+                f"上一轮只有 {len(collected)} 条可用回复，还需要补充 {needed} 条。"
+                "不要重复已有回复，不要敷衍，不要编造数字、金额、订单量、比例或效果数据。"
+                "继续只输出编号候选。"
+            ),
+        }
+    )
+    return cloned
+
+
+ReplyEngine._build_prompt = _readable_build_prompt
+ReplyEngine._generate_with_current_model = _readable_generate_with_current_model
+ReplyEngine._quality_filter = _quality_filter_with_numeric_guard

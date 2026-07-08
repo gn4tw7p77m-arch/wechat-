@@ -11,7 +11,7 @@ from pathlib import Path
 def run_self_check() -> Path:
     report_path = _report_path()
     lines: list[str] = []
-    lines.append("微信风格回复助手便携版自检报告")
+    lines.append("聊小智便携版自检报告")
     lines.append(f"时间：{datetime.now().strftime('%Y-%m-%d %H:%M:%S')}")
     lines.append(f"系统：{platform.platform()}")
     lines.append(f"Python/打包运行时：{sys.version.split()[0]}")
@@ -42,7 +42,7 @@ def run_self_check() -> Path:
 def run_api_check() -> Path:
     report_path = _app_dir() / "接口检测报告.txt"
     lines: list[str] = []
-    lines.append("微信风格回复助手 API 接口检测报告")
+    lines.append("聊小智 API 接口检测报告")
     lines.append(f"时间：{datetime.now().strftime('%Y-%m-%d %H:%M:%S')}")
     try:
         from memory import StyleMemory

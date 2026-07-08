@@ -1,13 +1,13 @@
 from __future__ import annotations
 
-import re
-import zipfile
-import json
 import csv
 import html
 import importlib
+import json
+import re
 import subprocess
 import sys
+import zipfile
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Iterable
@@ -50,6 +50,78 @@ def parse_ab_chat_text(text: str) -> list[ChatTurn]:
     return turns
 
 
+def parse_qa_chat_text(text: str) -> list[ChatTurn]:
+    turns: list[ChatTurn] = []
+    question = ""
+    answer = ""
+
+    def flush() -> None:
+        nonlocal question, answer
+        if question.strip() and answer.strip():
+            turns.extend([ChatTurn("A", question.strip()), ChatTurn("B", answer.strip())])
+        question = ""
+        answer = ""
+
+    for raw_line in text.splitlines():
+        line = raw_line.strip()
+        if not line:
+            continue
+        question_match = re.match(r"^(问题|客户问题|用户问题|问|Q)\s*[:：]\s*(.+)$", line, re.I)
+        if question_match:
+            flush()
+            question = question_match.group(2).strip()
+            continue
+        answer_match = re.match(r"^(回复|回答|答案|话术|标准回复|标准话术|A)\s*[:：]\s*(.+)$", line, re.I)
+        if answer_match:
+            answer = answer_match.group(2).strip()
+            continue
+        if answer:
+            answer = f"{answer}\n{line}".strip()
+        elif question:
+            question = f"{question}\n{line}".strip()
+    flush()
+    return turns
+
+
+def parse_two_person_chat_text(text: str, own_names: Iterable[str] = ("我",)) -> list[ChatTurn]:
+    raw_turns: list[tuple[str, str]] = []
+    current_name = ""
+    current_lines: list[str] = []
+
+    def flush() -> None:
+        nonlocal current_name, current_lines
+        body = "\n".join(line.strip() for line in current_lines if line.strip()).strip()
+        if current_name and body:
+            raw_turns.append((current_name, body))
+        current_name = ""
+        current_lines = []
+
+    for raw_line in text.splitlines():
+        line = raw_line.strip()
+        if not line:
+            continue
+        parsed = _parse_named_message_line(line)
+        if parsed:
+            flush()
+            current_name, body = parsed
+            current_lines = [body]
+            continue
+        if current_name:
+            current_lines.append(line)
+    flush()
+
+    speaker_names = []
+    for name, _text in raw_turns:
+        if name not in speaker_names:
+            speaker_names.append(name)
+    if len(speaker_names) != 2:
+        return []
+
+    own = {name.strip() for name in own_names if name and name.strip()}
+    assistant_name = _choose_assistant_name(speaker_names, raw_turns, own)
+    return [ChatTurn("B" if name == assistant_name else "A", text) for name, text in raw_turns]
+
+
 def parse_wechatbak_txt(text: str, own_names: Iterable[str] = ("我",)) -> list[ChatTurn]:
     own = {name.strip() for name in own_names if name and name.strip()}
     turns: list[ChatTurn] = []
@@ -68,7 +140,7 @@ def parse_wechatbak_txt(text: str, own_names: Iterable[str] = ("我",)) -> list[
         line = raw_line.strip()
         if not line or line.startswith("WechatBakTool") or line.startswith("===") or line.startswith("导出时间"):
             continue
-        match = re.match(r"^\d{4}-\d{2}-\d{2}\s+\d{2}:\d{2}:\d{2}\s*\|\s*([^:：|]{1,80})[:：]\s*(.*)$", line)
+        match = re.match(r"^\d{4}-\d{2}-\d{2}\s+\d{2}:\d{2}:\d{2}\s*\|\s*([^:：]{1,80})[:：]\s*(.*)$", line)
         if match:
             flush()
             sender = match.group(1).strip()
@@ -86,8 +158,8 @@ def parse_message_rows(rows: Iterable[dict[str, object]], own_names: Iterable[st
     turns: list[ChatTurn] = []
     for row in rows:
         lowered = {str(key).strip().lower(): value for key, value in row.items()}
-        sender = _first_value(lowered, ["sender", "发送人", "昵称", "nickname", "name", "from", "talker"])
-        content = _first_value(lowered, ["content", "消息", "内容", "文字消息", "text", "message", "strcontent"])
+        sender = _first_value(lowered, ["sender", "发送人", "昵称", "姓名", "用户", "客服", "nickname", "name", "from", "talker"])
+        content = _first_value(lowered, ["content", "消息", "内容", "文字消息", "文本", "text", "message", "strcontent"])
         if not content:
             continue
         speaker = "B" if str(sender).strip() in own else "A"
@@ -129,10 +201,14 @@ def extract_phrasebook_examples(rows: Iterable[dict[str, object]], source: str =
                 "话术内容",
                 "回复内容",
                 "回复",
+                "回答",
                 "答案",
+                "标准回复",
+                "标准话术",
                 "内容",
                 "message",
                 "reply",
+                "answer",
             ],
         )
         reply = _clean_training_text(reply)
@@ -142,7 +218,23 @@ def extract_phrasebook_examples(rows: Iterable[dict[str, object]], source: str =
         cue_parts = [
             _first_normalized_value(normalized, ["一级分类必填", "一级分类", "分类", "category"]),
             _first_normalized_value(normalized, ["二级分类选填", "二级分类", "子分类", "subcategory"]),
-            _first_normalized_value(normalized, ["话术标题选填", "话术标题", "标题", "场景", "问题", "关键词", "title"]),
+            _first_normalized_value(
+                normalized,
+                [
+                    "话术标题选填",
+                    "话术标题",
+                    "标题",
+                    "场景",
+                    "问题",
+                    "客户问题",
+                    "用户问题",
+                    "关键词",
+                    "cue",
+                    "prompt",
+                    "question",
+                    "title",
+                ],
+            ),
         ]
         cue = " / ".join(part for part in (_clean_training_text(item) for item in cue_parts) if part)
         if not cue:
@@ -159,30 +251,7 @@ def extract_phrasebook_examples(rows: Iterable[dict[str, object]], source: str =
 
 
 def import_chat_zip_to_memory(zip_path: Path | str, memory: StyleMemory, max_examples: int = 3000) -> dict[str, int]:
-    path = Path(zip_path)
-    all_examples: list[dict[str, str]] = []
-    files = 0
-    turns_count = 0
-
-    for name, raw in _iter_export_files(path):
-        turns = _parse_export_file(name, raw, own_names=("我",))
-        files += 1
-        if turns:
-            turns_count += len(turns)
-            all_examples.extend(extract_reply_examples(turns))
-            continue
-        phrasebook_examples = _parse_phrasebook_file(name, raw, "chat_zip_training")
-        if phrasebook_examples:
-            turns_count += len(phrasebook_examples)
-            all_examples.extend(phrasebook_examples)
-        else:
-            files -= 1
-
-    selected = _dedupe_examples(all_examples)[:max_examples]
-    memory.load()
-    memory.examples = [item for item in memory.examples if item.get("source") != "chat_zip_training"]
-    memory.learn_from_training_examples(selected)
-    return {"files": files, "turns": turns_count, "examples": len(selected)}
+    return _import_training_files(Path(zip_path), memory, max_examples, source="chat_zip_training", own_names=("我",))
 
 
 def import_wechat_exports_to_memory(
@@ -191,30 +260,37 @@ def import_wechat_exports_to_memory(
     max_examples: int = 3000,
     own_names: Iterable[str] = ("我",),
 ) -> dict[str, int]:
-    path = Path(source_path)
+    return _import_training_files(Path(source_path), memory, max_examples, source="wechat_export_training", own_names=own_names)
+
+
+def _import_training_files(
+    path: Path,
+    memory: StyleMemory,
+    max_examples: int,
+    source: str,
+    own_names: Iterable[str],
+) -> dict[str, int]:
     all_examples: list[dict[str, str]] = []
     files = 0
     turns_count = 0
 
     for name, raw in _iter_export_files(path):
-        turns = _parse_export_file(name, raw, own_names)
         files += 1
+        turns = _parse_export_file(name, raw, own_names)
         if turns:
             turns_count += len(turns)
             for item in extract_reply_examples(turns):
-                item["source"] = "wechat_export_training"
+                item["source"] = source
                 all_examples.append(item)
             continue
-        phrasebook_examples = _parse_phrasebook_file(name, raw, "wechat_export_training")
+        phrasebook_examples = _parse_phrasebook_file(name, raw, source)
         if phrasebook_examples:
             turns_count += len(phrasebook_examples)
             all_examples.extend(phrasebook_examples)
-        else:
-            files -= 1
 
     selected = _dedupe_examples(all_examples)[:max_examples]
     memory.load()
-    memory.examples = [item for item in memory.examples if item.get("source") != "wechat_export_training"]
+    memory.examples = [item for item in memory.examples if item.get("source") != source]
     memory.learn_from_training_examples(selected)
     return {"files": files, "turns": turns_count, "examples": len(selected)}
 
@@ -249,18 +325,24 @@ def _parse_export_file(name: str, raw: bytes, own_names: Iterable[str]) -> list[
     suffix = Path(name).suffix.lower()
     text = _decode_chat_bytes(raw)
     if suffix in {".txt", ".md"}:
-        turns = parse_wechatbak_txt(text, own_names)
-        return turns or parse_ab_chat_text(text)
+        return (
+            parse_wechatbak_txt(text, own_names)
+            or parse_ab_chat_text(text)
+            or parse_qa_chat_text(text)
+            or parse_two_person_chat_text(text, own_names)
+        )
     if suffix in {".html", ".htm"}:
         html_text = _html_text(text)
-        turns = parse_wechatbak_txt(html_text, own_names)
-        return turns or parse_ab_chat_text(html_text)
+        return (
+            parse_wechatbak_txt(html_text, own_names)
+            or parse_ab_chat_text(html_text)
+            or parse_qa_chat_text(html_text)
+            or parse_two_person_chat_text(html_text, own_names)
+        )
     if suffix == ".csv":
-        rows = list(csv.DictReader(text.splitlines()))
-        return parse_message_rows(rows, own_names)
+        return parse_message_rows(list(csv.DictReader(text.splitlines())), own_names)
     if suffix == ".tsv":
-        rows = list(csv.DictReader(text.splitlines(), delimiter="\t"))
-        return parse_message_rows(rows, own_names)
+        return parse_message_rows(list(csv.DictReader(text.splitlines(), delimiter="\t")), own_names)
     if suffix == ".json":
         try:
             data = json.loads(text)
@@ -271,26 +353,76 @@ def _parse_export_file(name: str, raw: bytes, own_names: Iterable[str]) -> list[
         if isinstance(data, list):
             return parse_message_rows([item for item in data if isinstance(item, dict)], own_names)
     if suffix == ".docx":
-        return parse_ab_chat_text(_docx_text(raw))
+        docx_text = _docx_text(raw)
+        return parse_ab_chat_text(docx_text) or parse_qa_chat_text(docx_text) or parse_two_person_chat_text(docx_text, own_names)
     if suffix == ".xlsx":
         xlsx_text = _xlsx_text(raw)
-        turns = parse_ab_chat_text(xlsx_text)
-        if turns:
-            return turns
-        rows = list(csv.DictReader(xlsx_text.splitlines()))
-        return parse_message_rows(rows, own_names)
+        return (
+            parse_ab_chat_text(xlsx_text)
+            or parse_qa_chat_text(xlsx_text)
+            or parse_two_person_chat_text(xlsx_text, own_names)
+            or parse_message_rows(list(csv.DictReader(xlsx_text.splitlines())), own_names)
+        )
     if suffix == ".xls":
         xls_text = _xls_text(raw)
-        turns = parse_ab_chat_text(xls_text)
-        if turns:
-            return turns
-        rows = list(csv.DictReader(xls_text.splitlines()))
-        return parse_message_rows(rows, own_names)
+        return (
+            parse_ab_chat_text(xls_text)
+            or parse_qa_chat_text(xls_text)
+            or parse_two_person_chat_text(xls_text, own_names)
+            or parse_message_rows(list(csv.DictReader(xls_text.splitlines())), own_names)
+        )
     return []
 
 
 def _parse_phrasebook_file(name: str, raw: bytes, source: str) -> list[dict[str, str]]:
-    return extract_phrasebook_examples(_table_rows_from_export(name, raw), source=source)
+    examples = extract_phrasebook_examples(_table_rows_from_export(name, raw), source=source)
+    if examples:
+        return examples
+    if Path(name).suffix.lower() == ".docx":
+        return _qa_turns_to_examples(parse_qa_chat_text(_docx_text(raw)), source)
+    return []
+
+
+def _parse_named_message_line(line: str) -> tuple[str, str] | None:
+    cleaned = re.sub(r"^\[?\d{4}[-/]\d{1,2}[-/]\d{1,2}\s+\d{1,2}:\d{2}(?::\d{2})?\]?\s*", "", line)
+    cleaned = re.sub(r"^\[?\d{1,2}:\d{2}(?::\d{2})?\]?\s*", "", cleaned)
+    match = re.match(r"^([^:：]{1,30})[:：]\s*(.+)$", cleaned)
+    if match:
+        name = match.group(1).strip()
+        body = match.group(2).strip()
+    else:
+        spaced = re.match(r"^([\u4e00-\u9fffA-Za-z0-9_昵称客服老师助理小智顾问运营销售店长\-]{1,20})\s+(.{2,})$", cleaned)
+        if not spaced:
+            return None
+        name = spaced.group(1).strip()
+        body = spaced.group(2).strip()
+    if not name or not body:
+        return None
+    if name in {"问题", "回复", "回答", "答案", "A", "B", "Q"}:
+        return None
+    if re.search(r"(http|www\.|\.com|\.cn)", name, re.I):
+        return None
+    return name, body
+
+
+def _choose_assistant_name(speaker_names: list[str], turns: list[tuple[str, str]], own_names: set[str]) -> str:
+    for name in speaker_names:
+        if name in own_names:
+            return name
+    assistant_markers = ["我", "客服", "老师", "助理", "小智", "顾问", "运营", "销售", "店长"]
+    for name in speaker_names:
+        if any(marker in name for marker in assistant_markers):
+            return name
+    if len(turns) >= 2:
+        return turns[1][0]
+    return speaker_names[-1]
+
+
+def _qa_turns_to_examples(turns: list[ChatTurn], source: str) -> list[dict[str, str]]:
+    examples = extract_reply_examples(turns)
+    for item in examples:
+        item["source"] = source
+    return examples
 
 
 def _table_rows_from_export(name: str, raw: bytes) -> list[dict[str, object]]:
@@ -363,9 +495,8 @@ def _xlsx_text(raw: bytes) -> str:
                             value = raw_value
                     elif inline_match:
                         value = html.unescape(inline_match.group(1).strip())
-                    if value:
-                        values.append(value)
-                if values:
+                    values.append(value)
+                if any(values):
                     rows_out.append(",".join(values))
     return "\n".join(rows_out)
 
@@ -390,9 +521,8 @@ def _xls_text(raw: bytes) -> str:
                 text = str(value).strip()
                 if text.endswith(".0"):
                     text = text[:-2]
-                if text:
-                    values.append(text)
-            if values:
+                values.append(text)
+            if any(values):
                 lines.append(",".join(values))
     return "\n".join(lines)
 
@@ -450,7 +580,7 @@ def _build_cue(previous_turns: list[ChatTurn]) -> str:
 
 
 def _clean_training_text(text: str) -> str:
-    cleaned = text.strip()
+    cleaned = str(text or "").strip()
     cleaned = re.sub(r"\s+", " ", cleaned)
     return cleaned
 
@@ -480,11 +610,125 @@ def _dedupe_examples(examples: list[dict[str, str]]) -> list[dict[str, str]]:
     return result
 
 
+def parse_message_rows(rows: Iterable[dict[str, object]], own_names: Iterable[str] = ("我",)) -> list[ChatTurn]:
+    materialized = [row for row in rows if isinstance(row, dict)]
+    if not materialized:
+        return []
+
+    sender_key, content_key = _infer_sender_and_content_columns(materialized)
+    if not content_key:
+        return []
+
+    named_turns: list[tuple[str, str]] = []
+    for row in materialized:
+        content = str(row.get(content_key, "") or "").strip()
+        sender = str(row.get(sender_key, "") or "").strip() if sender_key else ""
+        if sender and content:
+            named_turns.append((sender, content))
+
+    speaker_names: list[str] = []
+    for name, _text in named_turns:
+        if name not in speaker_names:
+            speaker_names.append(name)
+    if len(speaker_names) != 2:
+        return []
+
+    assistant_name = _choose_assistant_name(
+        speaker_names,
+        named_turns,
+        {name.strip() for name in own_names if name and name.strip()},
+    )
+    return [ChatTurn("B" if name == assistant_name else "A", text) for name, text in named_turns]
+
+
+def _infer_sender_and_content_columns(rows: list[dict[str, object]]) -> tuple[str, str]:
+    keys: list[str] = []
+    for row in rows:
+        for key in row.keys():
+            if key not in keys:
+                keys.append(str(key))
+    if not keys:
+        return "", ""
+
+    normalized = {_normalize_column_name(key): key for key in keys}
+    sender_names = [
+        "sender",
+        "发送人",
+        "发送方",
+        "说话人",
+        "发言人",
+        "昵称",
+        "姓名",
+        "用户",
+        "客户",
+        "客服",
+        "角色",
+        "name",
+        "from",
+        "talker",
+    ]
+    content_names = [
+        "content",
+        "消息",
+        "消息内容",
+        "聊天内容",
+        "内容",
+        "文字消息",
+        "文本",
+        "话",
+        "发言",
+        "message",
+        "text",
+        "strcontent",
+    ]
+    sender_key = _first_matching_column(normalized, sender_names)
+    content_key = _first_matching_column(normalized, content_names)
+    if sender_key and content_key:
+        return sender_key, content_key
+
+    stats = []
+    for key in keys:
+        values = [str(row.get(key, "") or "").strip() for row in rows]
+        non_empty = [value for value in values if value]
+        if not non_empty:
+            continue
+        unique_count = len(set(non_empty))
+        avg_len = sum(len(value) for value in non_empty) / len(non_empty)
+        stats.append((key, unique_count, avg_len, len(non_empty)))
+
+    if not sender_key:
+        sender_candidates = [
+            item
+            for item in stats
+            if 1 < item[1] <= 6 and item[2] <= 18 and item[3] >= max(2, len(rows) // 2)
+        ]
+        if sender_candidates:
+            sender_key = sorted(sender_candidates, key=lambda item: (item[1], item[2]))[0][0]
+
+    if not content_key:
+        content_candidates = [item for item in stats if item[0] != sender_key and item[2] >= 2]
+        if content_candidates:
+            content_key = sorted(content_candidates, key=lambda item: item[2], reverse=True)[0][0]
+
+    return sender_key or "", content_key or ""
+
+
+def _first_matching_column(normalized_columns: dict[str, str], names: list[str]) -> str:
+    for name in names:
+        key = _normalize_column_name(name)
+        if key in normalized_columns:
+            return normalized_columns[key]
+    for key, original in normalized_columns.items():
+        if any(_normalize_column_name(name) in key for name in names):
+            return original
+    return ""
+
+
 if __name__ == "__main__":
     import argparse
 
     parser = argparse.ArgumentParser(description="Import chat records into local style memory.")
-    parser.add_argument("path", help="Zip/txt/csv/json file or folder containing chat records.")
+    parser.add_argument("path", help="Zip/txt/csv/json/docx/xlsx/xls file or folder containing chat records.")
     parser.add_argument("--max-examples", type=int, default=3000)
     parser.add_argument("--format", choices=["ab_zip", "wechat_export"], default="wechat_export")
     parser.add_argument("--own-name", action="append", default=["我"], help="Sender name treated as yourself.")
